@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const { clientUrls, isProd } = require('./config/env');
 
 const app = express();
@@ -18,10 +18,27 @@ const limiter = (windowMs, limit, message, extra = {}) =>
 app.get('/', (_req, res) =>
   res.json({ name: 'AI Support Agent API', status: 'ok', health: '/health', endpoints: ['/auth', '/chat'] })
 );
-app.get('/health', (_req, res) => res.json({ ok: true, uptime: Math.round(process.uptime()) }));
+const health = (_req, res) => res.json({ ok: true, uptime: Math.round(process.uptime()) });
+app.get('/health', health); // used by Render's health check
+app.get('/status', health); // same thing; some browser ad blockers block URLs containing "/health"
 
-// Brute-force protection: only failed logins count (successful ones are skipped).
-app.use('/auth/login', limiter(15 * 60_000, 10, 'Too many failed login attempts. Try again in 15 minutes.', { skipSuccessfulRequests: true }));
+// Brute-force protection on login; only failed attempts count (successful logins are skipped).
+// 1) per IP + email: locks out guessing on one account without blocking everyone else on a shared IP.
+const loginEmail = (req) => String(req.body?.email || '').trim().toLowerCase().slice(0, 254);
+app.use(
+  '/auth/login',
+  limiter(15 * 60_000, 10, 'Too many failed login attempts for this account. Try again in 15 minutes.', {
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => `${ipKeyGenerator(req.ip)}|${loginEmail(req)}`,
+  })
+);
+// 2) per IP, much looser: stops one client from trying many different accounts.
+app.use(
+  '/auth/login',
+  limiter(15 * 60_000, 100, 'Too many failed login attempts from this network. Try again later.', {
+    skipSuccessfulRequests: true,
+  })
+);
 app.use('/auth/signup', limiter(60 * 60_000, 10, 'Too many accounts created from this IP. Try again later.'));
 app.use('/auth', limiter(15 * 60_000, 100, 'Too many requests, try again later'), require('./routes/auth'));
 app.use('/chat/send', limiter(60_000, 20, 'Too many messages, slow down a little'));

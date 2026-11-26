@@ -38,7 +38,7 @@ Users sign up and log in with JWT authentication, then chat with an AI support a
   - Passwords are hashed with bcrypt (cost 12) and never returned by the API.
   - Emails are stored lowercase and trimmed; inputs are validated with zod (valid email, password of at least 8 characters).
   - Protected routes on both sides: an Express middleware on the server, and `ProtectedRoute` on the client. On page load, a saved token is checked with `/auth/me`.
-  - When the API returns 401, the client deletes the token and redirects to `/login`.
+  - A single Axios interceptor handles any 401: it deletes the token and signs the user out without reloading the page. Network errors and Render cold starts do **not** log the user out, and logging out in one tab signs out the others.
 - **Chat**
   - Messages go to an LLM through OpenRouter. The last 20 messages are sent as context, so the assistant remembers what was said earlier in the conversation.
   - Every conversation is saved per user in MongoDB. The sidebar lists past chats, newest first, and each one can be opened or deleted.
@@ -51,7 +51,7 @@ Users sign up and log in with JWT authentication, then chat with an AI support a
 - **Bonus**
   - Animated typing indicator while the assistant is replying.
   - Rate limiting per IP:
-    - `/auth/login`: 10 **failed** attempts per 15 minutes, as brute-force protection. Successful logins don't count.
+    - `/auth/login`: 10 **failed** attempts per 15 minutes for each IP + email pair, as brute-force protection. This locks out guessing on one account without blocking everyone else on a shared office, college or mobile network. A looser cap of 100 failed attempts per IP stops one client from trying many accounts. Successful logins don't count.
     - `/auth/signup`: 10 accounts per hour.
     - `/chat/send`: 20 messages per minute.
     - Other `/auth` and `/chat` routes: 100 per 15 minutes and 120 per minute.
@@ -59,6 +59,7 @@ Users sign up and log in with JWT authentication, then chat with an AI support a
   - Dev/prod configuration: `NODE_ENV` on the server, and Vite `.env.development` / `.env.local` files plus Vercel environment variables on the client.
 - **Security**
   - `helmet` HTTP headers, with CORS limited to the origins listed in `CLIENT_URL`.
+  - A strict Content-Security-Policy on the client (Vercel and nginx): only the app's own scripts and styles can run, there are no inline scripts and no `eval`, and the page can only call its own API.
   - A 10 kb limit on JSON request bodies; error details are hidden in production.
   - Messages are rendered as plain text, never as HTML.
 - **UX**
@@ -210,6 +211,7 @@ All `/chat/*` routes need an `Authorization: Bearer <token>` header. Errors are 
 |--------|------|------|------|----------|
 | `GET` | `/` | No | – | `200 { name, status: "ok", health, endpoints }` |
 | `GET` | `/health` | No | – | `200 { ok: true, uptime }` (used by Render's health check) |
+| `GET` | `/status` | No | – | Same as `/health`. Some browser ad blockers block URLs containing `/health`, so open this one in a browser. |
 | `POST` | `/auth/signup` | No | `{ email, password }` (password of at least 8 characters) | `201 { token, user }`; `400` invalid input; `409` email already in use |
 | `POST` | `/auth/login` | No | `{ email, password }` | `200 { token, user }`; `400` missing or malformed input; `401` invalid credentials; `429` too many failed attempts |
 | `GET` | `/auth/me` | Yes | – | `200 { user }` |
@@ -251,7 +253,12 @@ The live app uses free tiers: **MongoDB Atlas** (database), **Render** (API) and
 
 ## Known limitations
 
-- **Token in localStorage:** this is simple and acceptable for this scope, but any injected script could read it if the site had an XSS bug. To reduce the risk, React escapes all output and messages are shown as plain text. A production system would use an `httpOnly`, `Secure`, `SameSite` cookie with CSRF protection.
+- **JWT in localStorage (a deliberate trade-off):** a successful XSS attack could read the token. That risk is reduced in three ways:
+  - React escapes all output, and messages are rendered as plain text (no `dangerouslySetInnerHTML`).
+  - A strict CSP blocks inline and third-party scripts.
+  - Tokens expire after 7 days.
+
+  An `httpOnly` cookie was considered but not used: the client (`*.vercel.app`) and API (`*.onrender.com`) are on different sites, so the cookie would have to be `SameSite=None` and would need CSRF protection. Browsers that block third-party cookies (Safari, and Chrome with that setting) would also break login. The production-grade fix is to serve the API from the same site (for example a Vercel rewrite from `/api/*` to Render, or a custom domain) and switch to an `httpOnly; Secure; SameSite=Lax` cookie.
 - **Logout is client-side:** the token is deleted on the client but stays valid until it expires. Short-lived access tokens with refresh tokens, or a server-side denylist, would fix this.
 - **Free AI models:** OpenRouter free models are rate-limited (about 50 requests a day on a key without credits), can be slow or busy, and are added and removed often. The fallback models reduce the impact, and failures show a friendly message instead of an error.
 - **Render cold start:** the free instance sleeps when idle, so the first request can take 30–60 seconds.
