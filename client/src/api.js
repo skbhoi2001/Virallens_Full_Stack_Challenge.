@@ -2,8 +2,12 @@ import axios from 'axios';
 
 export const TOKEN_KEY = 'token';
 
+// VITE_API_URL is baked in at build time. The localhost fallback is for `npm run dev` only;
+// production builds without it fail in vite.config.js.
+const baseURL = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000' : '')).replace(/\/+$/, '');
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000',
+  baseURL,
   timeout: 60000,
 });
 

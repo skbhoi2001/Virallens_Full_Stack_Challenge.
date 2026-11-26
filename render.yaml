@@ -1,0 +1,33 @@
+# Render Blueprint: deploys the Express API (server/) as a free web service.
+# Render dashboard -> New -> Blueprint -> pick this repo.
+# Values marked `sync: false` are secrets: Render asks for them during setup (never commit them).
+services:
+  - type: web
+    name: ai-support-agent-api
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: MONGO_URI # MongoDB Atlas connection string
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true # Render generates a random secret
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CLIENT_URL # Vercel URL of the client, no trailing slash
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: nvidia/nemotron-3.5-lightning:free
+      - key: OPENROUTER_FALLBACK_MODELS
+        value: nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free
